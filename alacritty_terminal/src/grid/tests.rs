@@ -22,6 +22,31 @@ impl GridCell for usize {
     }
 }
 
+// `scrolled_past_limit` tracks rows lost to ring-buffer saturation.
+// Rows that fit inside the remaining history slack do not count.
+#[test]
+fn scrolled_past_limit_counts_only_evictions() {
+    // Screen has 2 lines, history can hold 3 more rows on top.
+    let mut grid = Grid::<usize>::new(2, 1, 3);
+    let region = Line(0)..Line(2);
+
+    grid.scroll_up::<usize>(&region, 2);
+    assert_eq!(grid.history_size(), 2);
+    assert_eq!(grid.scrolled_past_limit(), 0, "fits in slack, no eviction");
+
+    grid.scroll_up::<usize>(&region, 1);
+    assert_eq!(grid.history_size(), 3);
+    assert_eq!(grid.scrolled_past_limit(), 0, "fills slack exactly, no eviction");
+
+    grid.scroll_up::<usize>(&region, 1);
+    assert_eq!(grid.history_size(), 3);
+    assert_eq!(grid.scrolled_past_limit(), 1, "one row evicted");
+
+    grid.scroll_up::<usize>(&region, 5);
+    assert_eq!(grid.history_size(), 3);
+    assert_eq!(grid.scrolled_past_limit(), 6, "five more rows evicted");
+}
+
 // Scroll up moves lines upward.
 #[test]
 fn scroll_up() {

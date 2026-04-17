@@ -135,6 +135,17 @@ pub struct Grid<T> {
 
     /// Maximum number of lines in history.
     max_scroll_limit: usize,
+
+    /// Total rows that have been evicted from history because the ring
+    /// buffer was saturated. Monotonic across the lifetime of the grid.
+    ///
+    /// `history_size() + scrolled_past_limit` is the monotonic count of
+    /// rows that have ever entered scrollback — callers that maintain
+    /// a stable watermark (e.g. a thick client mirroring this grid's
+    /// scrollback) use this to know how many rows were silently dropped
+    /// from the ring between samples.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    scrolled_past_limit: usize,
 }
 
 impl<T: GridCell + Default + PartialEq> Grid<T> {
@@ -147,7 +158,14 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
             cursor: Cursor::default(),
             lines,
             columns,
+            scrolled_past_limit: 0,
         }
+    }
+
+    /// Rows evicted from history since grid creation (monotonic).
+    #[inline]
+    pub fn scrolled_past_limit(&self) -> usize {
+        self.scrolled_past_limit
     }
 
     /// Update the size of the scrollback history.
@@ -270,6 +288,13 @@ impl<T: GridCell + Default + PartialEq> Grid<T> {
 
         // Only rotate the entire history if the active region starts at the top.
         if region.start == 0 {
+            // Count rows that get evicted from the ring: any `positions`
+            // beyond the remaining history slack is a true eviction. Must
+            // happen before `increase_scroll_limit` closes the slack.
+            let available = self.max_scroll_limit - self.history_size();
+            self.scrolled_past_limit =
+                self.scrolled_past_limit.saturating_add(positions.saturating_sub(available));
+
             // Create scrollback for the new lines.
             self.increase_scroll_limit(positions);
 
