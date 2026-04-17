@@ -1909,16 +1909,24 @@ impl<T: EventListener> Handler for Term<T> {
                 self.selection = self.selection.take().filter(|s| !s.intersects_range(range));
             }
             ansi::ClearMode::All => {
+                // Erase viewport in-place without pushing to scrollback.
+                // DEC STD 070 / ECMA-48 does not specify scroll-out for ED 2;
+                // aligns with xterm, kitty, wezterm, foot, ghostty. Callers
+                // wanting copy-then-clear should emit `CSI 22 J`.
+                self.grid.reset_region(..);
+                self.selection = None;
+            }
+            ansi::ClearMode::AllAndScrollback => {
                 if self.mode.contains(TermMode::ALT_SCREEN) {
+                    // Alt-screen has no scrollback — degrade to a plain clear.
                     self.grid.reset_region(..);
                 } else {
                     let old_offset = self.grid.display_offset();
 
                     self.grid.clear_viewport();
 
-                    // Compute number of lines scrolled by clearing the viewport.
+                    // Adjust vi cursor by the number of lines scrolled into history.
                     let lines = self.grid.display_offset().saturating_sub(old_offset);
-
                     self.vi_mode_cursor.point.line =
                         (self.vi_mode_cursor.point.line - lines).grid_clamp(self, Boundary::Grid);
                 }
@@ -3075,6 +3083,51 @@ mod tests {
 
         assert_eq!(term.grid.display_offset(), 10);
         assert_eq!(term.vi_mode_cursor.point, Point::new(Line(-5), Column(3)));
+    }
+
+    #[test]
+    fn clear_mode_all_does_not_push_viewport_to_scrollback() {
+        // Regression test: `CSI 2 J` (ClearMode::All) on the primary screen
+        // must NOT copy the viewport into scrollback. This matches xterm,
+        // kitty, wezterm, foot, ghostty — and unblocks Ink-based TUIs that
+        // redraw via `ESC[H ESC[2J` every frame.
+        let size = TermSize::new(10, 5);
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+
+        // Fill the viewport with some content so `clear_viewport` would have
+        // something to scroll up.
+        for ch in "hello world".chars() {
+            term.input(ch);
+        }
+
+        assert_eq!(term.history_size(), 0);
+
+        term.clear_screen(ansi::ClearMode::All);
+
+        assert_eq!(term.history_size(), 0, "ED 2 must not write to scrollback");
+    }
+
+    #[test]
+    fn clear_mode_all_and_scrollback_preserves_viewport_in_history() {
+        // `CSI 22 J` (ClearMode::AllAndScrollback) is kitty's private
+        // extension for callers that explicitly want the "copy-then-clear"
+        // behavior. Typically used by shells so `clear` leaves output
+        // scrollable.
+        let size = TermSize::new(10, 5);
+        let mut term = Term::new(Config::default(), &size, VoidListener);
+
+        for ch in "hello world".chars() {
+            term.input(ch);
+        }
+
+        assert_eq!(term.history_size(), 0);
+
+        term.clear_screen(ansi::ClearMode::AllAndScrollback);
+
+        assert!(
+            term.history_size() > 0,
+            "ED 22 must copy viewport into scrollback"
+        );
     }
 
     #[test]
