@@ -755,6 +755,24 @@ impl<T> Term<T> {
         &self.mode
     }
 
+    /// Monotonic count of rows that have ever entered the primary-screen
+    /// scrollback, regardless of whether the primary or alternate buffer
+    /// is currently active.
+    ///
+    /// Returned as `history_size() + scrolled_past_limit()` of the primary
+    /// grid. While the alternate screen is active, `self.grid` is the alt
+    /// buffer (which has no scrollback of its own), so reading from the
+    /// inactive grid preserves the primary count across alt-screen use.
+    #[inline]
+    pub fn primary_scrollback_total(&self) -> usize {
+        let g = if self.mode.contains(TermMode::ALT_SCREEN) {
+            &self.inactive_grid
+        } else {
+            &self.grid
+        };
+        g.history_size() + g.scrolled_past_limit()
+    }
+
     /// Swap primary and alternate screen buffer.
     pub fn swap_alt(&mut self) {
         if !self.mode.contains(TermMode::ALT_SCREEN) {
